@@ -42,7 +42,7 @@ app.get('/api/records', async(req, res) => {
         params.push(req.query.table);
         let where_clause = '';
         if (req.query.search_column != null && req.query.search_query != null) {
-            where_clause = 'WHERE ?? = ?'
+            where_clause = 'WHERE ?? LIKE ?'
             params.push(req.query.search_column, req.query.search_query);
         }
         let order_by_clause = '';
@@ -56,39 +56,6 @@ app.get('/api/records', async(req, res) => {
         const query = `SELECT ${select_clause} FROM ?? ${where_clause} ${order_by_clause} LIMIT ?, ?`
         const [rows] = await pools[target_node].query(query, params);
         res.json({ node: target_node, count: rows.length, data: rows, });
-        /*
-		let query, params;
-		const order_by_clause = req.query.order_column != null
-			? `ORDER BY ${req.query.order_column.split(',')}${req.query.descending ? ' DESC' : ''}` : 'ORDER BY NULL';
-        const where_clause = req.query.search_column != null && req.query.search_query != null
-            ? 'WHERE ?? = ?' : 'WHERE ? = ?';
-		if (req.query.select_column != null && req.query.select_column.length > 0) {
-			query = `SELECT ?? FROM ?? ${where_clause} ${order_by_clause} LIMIT ?, ?`;
-			params = [
-				req.query.select_column,
-                req.query.table,
-                req.query.search_column != null && req.query.search_query != null
-                    ? req.query.search_column : 1,
-                req.query.search_column != null && req.query.search_query != null
-                    ? req.query.search_query : 1,
-                OFFSET,
-                PER_PAGE
-            ];
-		} else {
-			query = `SELECT * FROM ?? ${where_clause} ${order_by_clause} LIMIT ?, ?`;
-			params = [
-                req.query.table,
-                req.query.search_column != null && req.query.search_query != null
-                    ? req.query.search_column : 1,
-                req.query.search_column != null && req.query.search_query != null
-                    ? req.query.search_query : 1,
-                OFFSET,
-                PER_PAGE,
-            ];
-		}
-        const [rows] = await pools[target_node].query(query, params);
-        res.json({ node: target_node, count: rows.length, data: rows, });
-        */
     } catch (e) {
         res.status(500).json({ error: `${e.code} - ${e.message}` });
     }
