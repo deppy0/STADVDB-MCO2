@@ -11,6 +11,7 @@ function makePool(port) {
         waitForConnections: true,
         connectionLimit: 10,
         connectTimeout: 5000,
+        timezone: 'Z',
     });
 }
 
