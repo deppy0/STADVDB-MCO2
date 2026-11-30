@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DEFAULT_SORT_COLUMN } from '../App';
 import '../App.css';
 
-export default function Records({ Rows, SourceNode, PageNumber, SortBy, onMovePage, onSortBy, onRefresh, onSearchQuery }) {
+export default function Records({ Rows, SourceNode, PageNumber, SortBy, Loading, onMovePage, onSortBy, onRefresh, onSearchQuery }) {
     const [search, setSearch] = useState('');
     const headers = Rows.length > 0 ? Object.keys(Rows[0]) : [];
     const hasNextPage = Rows.length === 50; // TODO: add pagination on next feat
@@ -16,7 +16,11 @@ export default function Records({ Rows, SourceNode, PageNumber, SortBy, onMovePa
     };
     const SearchQueried = (e) => {
         e.preventDefault();
-        onSearchQuery({ column: SortBy.column || DEFAULT_SORT_COLUMN, query: search.trim() });
+        const column = SortBy.column || DEFAULT_SORT_COLUMN;
+        const query = search.trim();
+        if (query.length === 0)
+            return onSearchQuery({});
+        onSearchQuery({ column, query });
     };
 
     const TableHeaders = () => {
@@ -69,10 +73,15 @@ export default function Records({ Rows, SourceNode, PageNumber, SortBy, onMovePa
                             text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10'
                     />
                     <button type="submit" className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5
-                        text-sm font-medium text-slate-700 hover:bg-slate-100">Lookup</button>
+                        text-sm font-medium text-slate-700 hover:bg-slate-100">Search</button>
                 </form>
                 <div className='flex items-start gap-2'>
-
+                    <button type='button' disabled={Loading || PageNumber <= 1} onClick={() => onMovePage(PageNumber - 1)}
+                        className='rounded-lg border border-black bg-blue px-3 py-2 font-medium text-black disabled:opacity-40'
+                    >Previous</button>
+                    <button type='button' disabled={Loading || !hasNextPage} onClick={() => onMovePage(PageNumber + 1)}
+                        className='rounded-lg border border-black bg-blue px-3 py-2 font-medium text-black disabled:opacity-40'
+                    >Next</button>
                 </div>
             </div>
             <div className='overflow-x-auto'>
