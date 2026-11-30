@@ -1,1 +1,16 @@
 @import "tailwindcss";
+
+@layer components {
+    .badge {
+        @apply inline-flex w-fit rounded-full items-center border px-3 py-1;
+        @apply text-xs font-semibold border-white;
+    }
+    .badge-small {
+        @apply inline-flex w-fit rounded-full items-center border px-2;
+        @apply text-xs font-semibold border-white;
+    }
+    .table-header {
+        @apply cursor-pointer select-none whitespace-nowrap px-4 py-3 text-xs font-semibold text-slate-600;
+        @apply hover:bg-slate-100 hover:text-slate-900;
+    }
+}
