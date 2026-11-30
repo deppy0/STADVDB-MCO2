@@ -25,12 +25,55 @@ export default function App() {
         }
     }, []);
 
+    const [tableLoading, setTableLoading] = useState(false);
+    const [prevSearchInfo, setPrevSearchInfo] = useState({});
     const [sortBy, setSortBy] = useState({ column: DEFAULT_SORT_COLUMN, direction: 'ASC' });
     const [rows, setRows] = useState([]);
     const [pageNumber, setPageNumber] = useState(1);
     const [sourceNode, setSourceNode] = useState(null);
 
+    const SearchQuery = async (info) => {
+        if (tableLoading)
+            return;
+        setTableLoading(true);
+        if (Object.keys(prevSearchInfo).length === 0)
+            setPageNumber(1);
+        try {
+            const orderColumn = sortBy.column ? `${sortBy.column}` : null;
+            const descending = sortBy.direction === 'DESC';
+            const result = await fetchRecords({
+                page: pageNumber,
+                node: sourceNode,
+                descending,
+                orderColumn,
+                searchColumn: info.column,
+                searchQuery: info.query,
+            });
+            setRows(result.data || []);
+            setPrevSearchInfo(info);
+        } catch (e) {
+            setRows([]);
+        } finally {
+            setTableLoading(false);
+        }
+    };
+    const SortBy = async (info) => {
+        if (tableLoading)
+            return;
+        setSortBy(info);
+        setPageNumber(1);
+    };
+    const MovePage = (pageno) => {
+        if (tableLoading)
+            return;
+        setPageNumber(pageno);
+    }
     const GetRecords = useCallback(async () => {
+        if (tableLoading)
+            return;
+        setTableLoading(true)
+        if (Object.keys(prevSearchInfo).length > 0)
+            return SearchQuery(prevSearchInfo);
         try {
             const orderColumn = sortBy.column ? `${sortBy.column}` : null;
             const descending = sortBy.direction === 'DESC';
@@ -44,31 +87,10 @@ export default function App() {
             setSourceNode(result.node);
         } catch (e) {
             setRows([]);
+        } finally {
+            setTableLoading(false);
         }
     }, [pageNumber, sortBy]);
-
-    const SearchQuery = async (info) => {
-        setPageNumber(1);
-        try {
-            const orderColumn = sortBy.column ? `${sortBy.column}` : null;
-            const descending = sortBy.direction === 'DESC';
-            const result = await fetchRecords({
-                page: pageNumber,
-                node: sourceNode,
-                descending,
-                orderColumn,
-                searchColumn: info.column,
-                searchQuery: info.query,
-            });
-            setRows(result.data || []);
-        } catch (e) {
-            setRows([]);
-        }
-    };
-    const SortBy = async (info) => {
-        setSortBy(info);
-        setPageNumber(1);
-    };
 
     useEffect(() => {
         PingHealth();
@@ -93,7 +115,9 @@ export default function App() {
                 SourceNode={sourceNode}
                 SortBy={sortBy}
                 PageNumber={pageNumber}
+                Loading={tableLoading}
                 onSortBy={SortBy}
+                onMovePage={MovePage}
                 onRefresh={GetRecords}
                 onSearchQuery={SearchQuery}
             />
