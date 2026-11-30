@@ -1,0 +1,92 @@
+import { useState } from 'react';
+import { DEFAULT_SORT_COLUMN } from '../App';
+import '../App.css';
+
+export default function Records({ Rows, SourceNode, PageNumber, SortBy, onMovePage, onSortBy, onRefresh, onSearchQuery }) {
+    const [search, setSearch] = useState('');
+    const headers = Rows.length > 0 ? Object.keys(Rows[0]) : [];
+    const hasNextPage = Rows.length === 50; // TODO: add pagination on next feat
+    const HeaderClicked = (column) => {
+        if (SortBy.column === column) {
+            const direction = SortBy.direction === 'ASC' ? 'DESC' : 'ASC';
+            onSortBy({ column, direction });
+        } else {
+            onSortBy({ column, direction: 'ASC' });
+        }
+    };
+    const SearchQueried = (e) => {
+        e.preventDefault();
+        onSearchQuery({ column: SortBy.column || DEFAULT_SORT_COLUMN, query: search.trim() });
+    };
+
+    const TableHeaders = () => {
+        if (!headers)
+            return <th className="px-4 py-3 text-xs font-semibold text-slate-500">Records</th>
+        const table_headers = [];
+        for (const h of headers) {
+            const isTargetSort = SortBy.column === h;
+            const direction_char = SortBy.direction === 'ASC' ? '▲' : '▼';
+            table_headers.push(
+                <th key={h} scope='col' onClick={() => HeaderClicked(h)} className='table-header'>
+                    <div className='inline-flex items-center gap-1'>
+                        <span>{h}</span>
+                        { isTargetSort && <span className='text-black'>{direction_char}</span> }
+                    </div>
+                </th>
+            )
+        }
+        return table_headers;
+    };
+    const TableRows = () => {
+        if (Rows.length === 0) return (
+            <tr>
+                <td colSpan={Math.max(headers.length + 1, 2)} className='p-4 text-center text-sm italic'>
+                    No records found
+                </td>
+            </tr>
+        );
+        return Rows.map((row, rowIndex) => (
+            <tr key={row[headers[0]] ?? rowIndex} className='transition-colors hover:bg-gray-300/90'>
+                {headers.map((col, colIndex) => (
+                    <td key={col} className='whitespace-nowrap px-4 py-3'>
+                        {row[col]}
+                    </td>
+                ))}
+            </tr>
+        ));
+    };
+    return (
+        <div className='overflow-hidden border border-black bg-white shadow-xs p-2'>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5">
+                <form onSubmit={SearchQueried} className="flex flex-1 flex-wrap items-center gap-2 sm:max-w-md">
+                    <input
+                        name='query'
+                        type='text'
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder={`Search ${SortBy.column}...`}
+                        className='w-full min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5
+                            text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10'
+                    />
+                    <button type="submit" className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5
+                        text-sm font-medium text-slate-700 hover:bg-slate-100">Lookup</button>
+                </form>
+                <div className='flex items-start gap-2'>
+
+                </div>
+            </div>
+            <div className='overflow-x-auto'>
+                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                    <thead>
+                        <tr>
+                            {TableHeaders()}
+                        </tr>
+                    </thead>
+                    <tbody className='divide-y divide-slate-100 bg-white'>
+                        {TableRows()}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
