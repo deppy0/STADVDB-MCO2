@@ -35,9 +35,9 @@ WRITE_DELAY = 0.5            # case 2: T1 starts this long after the writer
 BLOCKED_THRESHOLD_MS = 1000  # a first read slower than this was waiting on a lock
 
 NODE_ROWS = { # node_id -> trans_ids it holds
-    1: [1, 8],
-    2: [1],
-    3: [8]}
+    1: [1],
+    2: [1]
+    }
 
 CSV_COLUMNS = [
     "trial", "isolation_level", "case_id",
