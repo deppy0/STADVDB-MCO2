@@ -296,6 +296,95 @@ async function wrapTransaction(node, callback, params = {}) {
     }
 }
 
+async function findRecord(trans_id, origin_node = '1') {
+    if (!checkUInt128gt0(data.trans_id)) {
+        const e = new Error('Invalid trans_id provided for delete');
+        e.status = 400;
+        throw e;
+    }
+    const norm_trans_id = String(data.trans_id);
+    const str_node = String(origin_node);
+    const node_list = Object.keys(pools);
+    const call_sequence = node_list.includes(str_node)
+        ? [str_node, ...node_list.filter((n) => n !== str_node)]
+        : node_list;
+    const statuses = {};
+    for (const p of call_sequence) {
+        try {
+            const result = await wrapTransaction(p, select, { trans_id });
+            if (result.status === 200) {
+                return {
+                    node: p,
+                    ...result,
+                };
+            }
+            statuses[p] = result.status;
+        } catch (e) {
+            if (e.status || !(e.fatal || e.code === 'ER_SERVER_SHUTDOWN'))
+                throw e;
+            statuses[p] = 503;
+        }
+    }
+    if (statuses['1'] === 204 || (statuses['2'] === 204 && statuses['3'] === 204)) {
+        const e = new Error(`Record of trans_id ${trans_id} was not found`);
+        e.status = 404;
+        throw e;
+    }
+    const e = new Error(`Cannot obtain record of trans_id ${trans_id} as service is unavailable`);
+    e.status = 503;
+    throw e;
+}
+
+async function replicatedWrite(type, call_sequence, callback, success, params) {
+    const call_results = [];
+    let successful_node = null;
+    let failed_node = null;
+    for (const s of call_sequence) {
+        try {
+            const result = await wrapTransaction(s, callback, params);
+            successful_node ??= s;
+            call_results.push({
+                node: s,
+                ...result,
+            });
+        } catch (e) {
+            if (e.status || !(e.fatal || e.code === 'ER_SERVER_SHUTDOWN'))
+                throw e;
+            failed_node ??= s;
+            call_results.push({
+                node: s,
+                status: 503,
+                code: e.code,
+                error: e.message,
+            });
+        }
+    }
+    const content = Object.fromEntries(
+        call_results.map(({ node, ...etc }) => [node, etc])
+    );
+    if (call_results.every((t) => !t.error)) {
+        return {
+            status: success,
+            content,
+        }
+    }
+    if (!call_results.every((t) => t.error)) {
+        await log({
+            source: successful_node,
+            target: failed_node,
+            operation: type,
+            payload: params,
+        });
+        return {
+            status: 207,
+            content,
+        }
+    }
+    const e = new Error(`Cannot perform ${type} because service is unavailable`);
+    e.status = 503;
+    throw e;
+}
+
 async function makeTransaction(type, data = {}, origin_node = current_node) {
     if (typeof type !== 'string' || !['insert', 'update', 'delete', 'select'].includes(type)) {
         const e = new Error('Invalid transaction type');
@@ -322,72 +411,54 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             }
             const target_fragment = getTargetFragment(data.trans_date);
             const call_sequence = str_node === '1'
-                ? ['1', target_fragment] : [target_fragment, '1'];
-            const call_results = [];
+                ? ['1', target_fragment]
+                : [target_fragment, '1'];
             const assigned_id = data.trans_id != null
                 ? String(data.trans_id)
                 : BigInt(`0x${crypto.randomUUIDv7().replace(/-/g, '')}`).toString();
             const norm_trans_date = parseISODate(data.trans_date).slice(0, 10);
-            let successful_node = null;
-            let failed_node = null;
-            for (const s of call_sequence) {
-                try {
-                    const result = await wrapTransaction(s, insert, {
-                        trans_id: assigned_id,
-                        account_id: data.account_id,
-                        trans_date: norm_trans_date,
-                        amount: data.amount,
-                        balance: data.balance,
-                    });
-                    successful_node ??= s;
-                    call_results.push({
-                        node: s,
-                        ...result,
-                    });
-                } catch (e) {
-                    if (e.status || !(e.fatal || e.code === 'ER_SERVER_SHUTDOWN')) 
-                        throw e;
-                    failed_node ??= s;
-                    call_results.push({
-                        node: s,
-                        status: 503,
-                        code: e.code,
-                        error: e.message,
-                    });
-                }
-            }
-            if (call_results.every((t) => !t.error)) {
-                return {
-                    status: 201,
-                    content: Object.fromEntries(call_results.map(({ node, ...etc }) => [node, etc])),
-                };
-            } else if (!call_results.every((t) => t.error)) {
-                await log({
-                    source: successful_node,
-                    target: failed_node,
-                    operation: type,
-                    payload: {
-                        trans_id: assigned_id,
-                        account_id: data.account_id,
-                        trans_date: norm_trans_date,
-                        amount: data.amount,
-                        balance: data.balance,
-                    }
-                });
-                return {
-                    status: 207,
-                    content: Object.fromEntries(call_results.map(({ node, ...etc }) => [node, etc])),
-                };
-            } else {
-                return {
-                    status: 503,
-                    error: 'Unable to perform insert because service is unavailable',
-                };
-            }
+            return replicatedWrite(type, call_sequence, insert, 201, {
+                trans_id: assigned_id,
+                account_id: data.account_id,
+                trans_date: norm_trans_date,
+                amount: data.amount,
+                balance: data.balance,
+            });
+        }
+        case 'select': {
+            return findRecord(data.trans_id, str_node);
         }
         case 'update': {
-            // TODO: update under construction
-            break;
+            if (!checkUInt128gt0(data.trans_id)) {
+                const e = new Error('Invalid trans_id provided for update');
+                e.status = 400;
+                throw e;
+            }
+            const norm_trans_id = String(data.trans_id);
+            const record = await findRecord(norm_trans_id);
+            const target_fragment = getTargetFragment(record.content[0].trans_date);
+            const call_sequence = str_node === '1'
+                ? ['1', target_fragment]
+                : [target_fragment, '1'];
+            return replicatedWrite(type, call_sequence, update, 200, {
+                trans_id: norm_trans_id,
+                target_column: data.target_column,
+                set_value: data.set_value,
+            });
+        }
+        case 'delete': {
+            if (!checkUInt128gt0(data.trans_id)) {
+                const e = new Error('Invalid trans_id provided for delete');
+                e.status = 400;
+                throw e;
+            }
+            const norm_trans_id = String(data.trans_id);
+            const record = await findRecord(norm_trans_id);
+            const target_fragment = getTargetFragment(record.content[0].trans_date);
+            const call_sequence = str_node === '1'
+                ? ['1', target_fragment]
+                : [target_fragment, '1'];
+            return replicatedWrite(type, call_sequence, remove, 200, { trans_id: norm_trans_id, });
         }
     }
 }
