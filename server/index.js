@@ -3,52 +3,25 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { pools, current_node } = require('./db');
+const { makeTransaction } = require('./transaction')
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-const table_layout = {
-    trans_fact: {
-        pk: 'trans_id',
-        columns: ['trans_id', 'account_id', 'trans_date', 'amount', 'balance'],
-    }
-};
-
-function getTargetNode(req) {
-    const node = Number(req.query.node ?? req.body?.node) || current_node;
-    return pools[node] ? node : null;
+function getOriginNode(req) {
+    const raw = req.body?.origin_node ?? req.query?.origin_node;
+    return raw !== null && raw !== undefined && raw !== '' ? raw : current_node;
 }
 
-function getTableLayout(req) {
-    const table = req.query.table || req.body?.table;
-    const pk = req.query.pk || req.body?.pk || 'trans_id';
-    if (!table || typeof table !== 'string')
-        return null;
-    if (Object.keys(table_layout).length > 0 && !table_layout[table])
-        return null;
-    return {
-        table,
-        pk: table_layout[table].pk || pk,
-        columns: table_layout[table].columns || null,
-    };
+function sendErr(res, err) {
+    const status = err.status || 500;
+    res.status(status).json({
+        error: err.message || 'Internal server error',
+        ...(err.code ? { code: err.code } : {}),
+    });
 }
 
-async function wrapTransaction(node, callback, isolationLevel = 'REPEATABLE READ') {
-    const connection = await pools[node].getConnection();
-    try {
-        if (isolationLevel) await connection.query(`SET TRANSACTION ISOLATION LEVEL ${isolationLevel}`);
-        await connection.beginTransaction();
-        const result = await callback(connection);
-        await connection.commit();
-        return result;
-    } catch (e) {
-        await connection.rollback();
-        throw e;
-    } finally {
-        connection.release();
-    }
-}
 
 app.get('/api/health', async (req, res) => {
     async function checkNode(pools, node) {
@@ -83,7 +56,7 @@ app.get('/api/records', async(req, res) => {
             select_clause = '??';
             params.push(req.query.select_column.split(','));
         }
-        params.push(req.query.table);
+        params.push(req.query.table || 'trans_fact');
         let where_clause = '';
         if (req.query.search_column != null && req.query.search_query != null) {
             where_clause = 'WHERE ?? LIKE ?'
@@ -92,7 +65,7 @@ app.get('/api/records', async(req, res) => {
         let order_by_clause = '';
         if (typeof req.query.order_column === 'string' && req.query.order_column.length > 0) {
             const cols = req.query.order_column.split(',');
-            const direction = req.query.descending ? ' DESC' : '';
+            const direction = req.query.descending === 'true' ? ' DESC' : '';
             order_by_clause = `ORDER BY ${cols.map(() => `?? ${direction}`).join(', ')}`;
             params.push(...cols);
         }
@@ -105,121 +78,64 @@ app.get('/api/records', async(req, res) => {
     }
 });
 
-app.get('/api/records/:id', async (req, res) => {
-    const target_node = getTargetNode(req);
-    const layout = getTableLayout(req);
-    if (!target_node)
-        return res.status(400).json({ error: 'Node not found' });
-    if (!layout)
-        return res.status(400).json({ error: 'Invalid table' });
+
+app.get('/api/records/:trans_id', async (req, res) => {
     try {
-        const [rows] = await pools[target_node].query('SELECT * FROM ?? WHERE ?? = ? LIMIT 1',
-            [layout.table, layout.pk, req.params.id]);
-        if (rows.length === 0)
-            res.status(404).json({ error: 'Record not found' });
-        res.json({ node: target_node, data: rows[0] });
-    } catch (e) {
-        res.status(500).json({ error: `${e.code} - ${e.message}` });
+        const result = await makeTransaction(
+            'select',
+            { trans_id: req.params.trans_id },
+            getOriginNode(req)
+        );
+        res.status(result.status).json(result);
+    } catch (err) {
+        sendErr(res, err);
     }
 });
 
-app.post('/api/records', async (req, res) => {
-    const target_node = getTargetNode(req);
-    const layout = getTableLayout(req);
-    const payload = req.body?.data;
-    if (!target_node)
-        return res.status(400).json({ error: 'Node not found' });
-    if (!layout)
-        return res.status(400).json({ error: 'Invalid table' });
-    if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0)
-        return res.status(400).json({ error: 'Malformed payload' });
-    const keys = layout.columns
-        ? Object.keys(payload).filter((k) => layout.columns.includes(k))
-        : Object.keys(payload);
-    if (keys.length === 0)
-        return res.status(400).json({ error: 'Malformed payload' });
-    const values = keys.map((k) => payload[k]);
+app.post('/api/records/', async (req, res) => {
     try {
-        const result = await wrapTransaction(target_node, async (c) => {
-            const [insert_result] = await c.query('INSERT INTO ?? (??) VALUES (?)',
-                [layout.table, keys, values]);
-            return insert_result;
-        });
-        return res.status(201).json({
-            node: target_node,
-            record_id: result.insertId,
-            rows_affected: result.affectedRows,
-            data: payload,
-        });
-    } catch (e) {
-        res.status(500).json({ error: `${e.code} - ${e.message}` });
+        const {
+            trans_id,
+            account_id,
+            trans_date,
+            amount,
+            balance
+        } = req.body || {};
+        const result = await makeTransaction(
+            'insert',
+            { trans_id, account_id, trans_date, amount, balance },
+            getOriginNode(req)
+        );
+        res.status(result.status).json(result);
+    } catch (err) {
+        sendErr(res, err);
     }
 });
 
-app.put('/api/records/:id', async (req, res) => {
-    const target_node = getTargetNode(req);
-    const layout = getTableLayout(req);
-    const payload = req.body?.data;
-    if (!target_node)
-        return res.status(400).json({ error: 'Node not found' });
-    if (!layout)
-        return res.status(400).json({ error: 'Invalid table' });
-    if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0)
-        return res.status(400).json({ error: 'Malformed payload' });
-    const keys = Object.keys(payload).filter((k) => {
-        if (k === layout.pk)
-            return false;
-        return layout.columns ? layout.columns.includes(k) : true;
-    });
-    if (keys.length === 0)
-        return res.status(400).json({ error: 'Malformed payload' });
-    const set_clause = keys.map(() => '?? = ?').join(', ');
-    const set_params = keys.flatMap((k) => [k, payload[k]]);
+app.put('/api/records/:trans_id', async (req, res) => {
     try {
-        const result = await wrapTransaction(target_node, async (conn) => {
-            const [locked_row] = await conn.query('SELECT * FROM ?? WHERE ?? = ? FOR UPDATE',
-                [layout.table, layout.pk, req.params.id]);
-            if (locked_row.length === 0)
-                return null;
-            const [update_result] = await conn.query(`UPDATE ?? SET ${set_clause} WHERE ?? = ?`,
-                [layout.table, ...set_params, layout.pk, req.params.id]);
-            return update_result;
-        });
-        if (!result)
-            return res.status(404).json({ error: 'Record not found' });
-        res.json({
-            node: target_node,
-            id: req.params.id,
-            rows_affected: result.affectedRows,
-            rows_changed: result.changedRows,
-        });
-    } catch (e) {
-        res.status(500).json({ error: `${e.code} - ${e.message}` });
+        const { target_column, set_value } = req.body || {};
+        const result = await makeTransaction(
+            'update',
+            { trans_id: req.params.trans_id, target_column, set_value },
+            getOriginNode(req)
+        );
+        res.status(result.status).json(result);
+    } catch (err) {
+        sendErr(res, err);
     }
 });
 
-app.delete('/api/records/:id', async (req, res) => {
-    const target_node = getTargetNode(req);
-    const layout = getTableLayout(req);
-    if (!target_node)
-        return res.status(400).json({ error: 'Node not found' });
-    if (!layout)
-        return res.status(400).json({ error: 'Invalid table' });
+app.delete('/api/records/:trans_id', async (req, res) => {
     try {
-        const result = await wrapTransaction(target_node, async (conn) => {
-            const [delete_result] = await conn.query('DELETE FROM ?? WHERE ?? = ?',
-                [layout.table, layout.pk, req.params.id]);
-            return delete_result;
-        });
-        if (result.affectedRows === 0)
-            return res.status(404).json({ error: 'Record not found' });
-        res.json({
-            node: target_node,
-            id: req.params.id,
-            rows_affected: result.affectedRows,
-        });
-    } catch (e) {
-        res.status(500).json({ error: `${e.code} - ${e.message}` });
+        const result = await makeTransaction(
+            'delete',
+            { trans_id: req.params.trans_id },
+            getOriginNode(req)
+        );
+        res.status(result.status).json(result);
+    } catch (err) {
+        sendErr(res, err);
     }
 });
 
