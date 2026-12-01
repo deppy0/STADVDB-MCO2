@@ -1,4 +1,3 @@
-const crypto = require('node:crypto');
 const { pools, current_node } = require('./db');
 const {
     parseISODate,
@@ -143,7 +142,7 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 : [target_fragment, '1'];
             const assigned_id = data.trans_id != null
                 ? String(data.trans_id)
-                : BigInt(`0x${crypto.randomUUIDv7().replace(/-/g, '')}`).toString();
+                : BigInt(`0x${crypto.randomUUID().replace(/-/g, '')}`).toString();
             const norm_trans_date = parseISODate(data.trans_date).slice(0, 10);
             return replicatedWrite(type, call_sequence, insert, 201, {
                 trans_id: assigned_id,

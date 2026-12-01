@@ -1,4 +1,3 @@
-const crypto = require('node:crypto');
 const { pools } = require('./db');
 const MAX_UINT128 = (1n << 128n) - 1n;
 const ISOLATION_LEVEL = 'REPEATABLE READ';
@@ -61,7 +60,7 @@ async function insert(connection, { account_id, trans_date, amount, balance, tra
                 },
             };
         } else {
-            const uuid = crypto.randomUUIDv7();
+            const uuid = crypto.randomUUID();
             const new_trans_id = BigInt(`0x${uuid.replace(/-/g, '')}`).toString();
             const [insert_result] = await connection.execute(
                 `INSERT INTO trans_fact (trans_id, account_id, trans_date, amount, balance)
