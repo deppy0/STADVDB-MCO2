@@ -28,7 +28,7 @@ export async function fetchRecords({
         params.set('order_column', orderColumn);
     if (descending)
         params.set('descending', 'true');
-    if (searchColumn !== null && searchQuery !== null && searchQuery !== '') {
+    if (searchColumn != null && searchQuery != null && searchQuery !== '') {
         params.set('search_column', searchColumn);
         params.set('search_query', searchQuery);
     }

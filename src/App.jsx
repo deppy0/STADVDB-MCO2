@@ -1,118 +1,99 @@
 import { createRoot } from 'react-dom/client';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchHealth, fetchRecords } from './lib/ddb';
-//import RecordsTable from './components/RecordsTable';
 import Records from './components/Records';
 import Topbar from './components/Topbar';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 
 export const DEFAULT_SORT_COLUMN = 'trans_id';
 
-export default function App() {
+function Transactions({ UserView = false }) {
     const [nodeInfo, setNodeInfo] = useState({});
-    const [syncCount, setSyncCount] = useState(0); // TODO: syncing still under construction
     const [isPinging, setIsPinging] = useState(false);
 
     const PingHealth = useCallback(async () => {
         setIsPinging(true);
-        let health = null;
         try {
-            health = await fetchHealth();
+            const health = await fetchHealth();
+            setNodeInfo(health || {})
         } catch (e) {
-            // error
+            setNodeInfo({});
         } finally {
-            setNodeInfo(health);
             setIsPinging(false);
         }
     }, []);
 
     const [tableLoading, setTableLoading] = useState(false);
-    const [prevSearchInfo, setPrevSearchInfo] = useState({});
+    const [searchInfo, setSearchInfo] = useState({});
     const [sortBy, setSortBy] = useState({ column: DEFAULT_SORT_COLUMN, direction: 'ASC' });
     const [rows, setRows] = useState([]);
     const [pageNumber, setPageNumber] = useState(1);
-    const [sourceNode, setSourceNode] = useState(null);
-
-    const SearchQuery = async (info) => {
-        if (tableLoading)
-            return;
-        setTableLoading(true);
-        if (Object.keys(prevSearchInfo).length === 0)
-            setPageNumber(1);
-        try {
-            const orderColumn = sortBy.column ? `${sortBy.column}` : null;
-            const descending = sortBy.direction === 'DESC';
-            const result = await fetchRecords({
-                page: pageNumber,
-                node: sourceNode,
-                descending,
-                orderColumn,
-                searchColumn: info.column,
-                searchQuery: info.query,
-            });
-            setRows(result.data || []);
-            setPrevSearchInfo(info);
-        } catch (e) {
-            setRows([]);
-        } finally {
-            setTableLoading(false);
-        }
+    const [selectedNode, setSelectedNode] = useState(null);
+    const activeNode = selectedNode ?? (
+        nodeInfo?.current_node != null
+            ? String(nodeInfo.current_node)
+            : null
+    );
+    const SelectNode = (node) => {
+        setSelectedNode(String(node))
+        setPageNumber(1);
     };
-    const SortBy = async (info) => {
-        if (tableLoading)
-            return;
+    const SearchQuery = (info) => {
+        setSearchInfo({ ...(info || {}) });
+        setPageNumber(1);
+    };
+    const SortBy = (info) => {
         setSortBy(info);
         setPageNumber(1);
     };
-    const MovePage = (pageno) => {
-        if (tableLoading)
-            return;
-        setPageNumber(pageno);
-    }
+    const MovePage = (pageno) => setPageNumber(pageno);
     const GetRecords = useCallback(async () => {
-        if (tableLoading)
+        if (!UserView && activeNode == null)
             return;
         setTableLoading(true)
-        if (Object.keys(prevSearchInfo).length > 0)
-            return SearchQuery(prevSearchInfo);
         try {
             const orderColumn = sortBy.column ? `${sortBy.column}` : null;
             const descending = sortBy.direction === 'DESC';
             const result = await fetchRecords({
                 page: pageNumber,
-                node: nodeInfo.current_node,
+                node: UserView ? null : activeNode,
                 descending,
-                orderColumn
+                orderColumn,
+                searchColumn: searchInfo?.column ?? null,
+                searchQuery: searchInfo.query ?? null,
             });
             setRows(result.data || []);
-            setSourceNode(result.node);
         } catch (e) {
             setRows([]);
         } finally {
             setTableLoading(false);
         }
-    }, [pageNumber, sortBy]);
+    }, [UserView, activeNode, pageNumber, sortBy, searchInfo]);
 
     useEffect(() => {
+        if (UserView)
+            return;
         PingHealth();
         const interval = setInterval(PingHealth, 3000);
         return () => clearInterval(interval);
-    }, [PingHealth]);
+    }, [UserView, PingHealth]);
 
     useEffect(() => {
         GetRecords();
     }, [GetRecords]);
-
+    
     return (
         <>
             <Topbar
                 NodeInfo={nodeInfo}
-                SyncCount={syncCount}
+                SelectedNode={activeNode}
                 PingState={isPinging}
+                ShowBadges={!UserView}
                 onPingHealth={PingHealth}
+                onChangeNode={SelectNode}
             />
             <Records
                 Rows={rows}
-                SourceNode={sourceNode}
                 SortBy={sortBy}
                 PageNumber={pageNumber}
                 Loading={tableLoading}
@@ -122,6 +103,18 @@ export default function App() {
                 onSearchQuery={SearchQuery}
             />
         </>
+    );
+}
+
+export default function App() {
+    return (
+        <BrowserRouter>
+            <Routes>
+                <Route path='/' element={<Transactions key='user' UserView={true} />} />
+                <Route path='/node-view' element={<Transactions key='node-view' />} />
+                <Route path='*' element={<Navigate to='/' replace />} />
+            </Routes>
+        </BrowserRouter>
     );
 }
 

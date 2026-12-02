@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DEFAULT_SORT_COLUMN } from '../App';
 import '../App.css';
 
-export default function Records({ Rows, SourceNode, PageNumber, SortBy, Loading, onMovePage, onSortBy, onRefresh, onSearchQuery }) {
+export default function Records({ Rows, PageNumber, SortBy, Loading, onMovePage, onSortBy, onRefresh, onSearchQuery }) {
     const [search, setSearch] = useState('');
     const headers = Rows.length > 0 ? Object.keys(Rows[0]) : [];
     const hasNextPage = Rows.length === 50; // TODO: add pagination on next feat
@@ -24,7 +24,7 @@ export default function Records({ Rows, SourceNode, PageNumber, SortBy, Loading,
     };
 
     const TableHeaders = () => {
-        if (!headers)
+        if (headers.length === 0)
             return <th className="px-4 py-3 text-xs font-semibold text-slate-500">Records</th>
         const table_headers = [];
         for (const h of headers) {
