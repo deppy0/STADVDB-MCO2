@@ -1,12 +1,16 @@
 export const default_table = 'trans_fact';
 export const per_page = 50;
 
-export async function fetchHealth() {
-    const response = await fetch('/api/health');
-    const json = await response.json();
+async function request(url, options = {}, fallbackMsg = 'Error on request') {
+    const response = await fetch(url, options);
+    const json = await response.json().catch(() => ({}));
     if (!response.ok)
-        throw new Error(json.error || 'Unable to check for node health');
+        throw new Error(json.error || fallbackMsg);
     return json;
+}
+
+export async function fetchHealth() {
+    return request('/api/health', {}, 'Unable to check for node health');
 }
 
 export async function fetchRecords({
@@ -34,9 +38,43 @@ export async function fetchRecords({
     }
     if (Array.isArray(selectColumns) && selectColumns.length > 0)
         selectColumns.forEach((c) => params.append('select_column', c));
-    const response = await fetch(`/api/records?${params.toString()}`);
-    const json = await response.json();
-    if (!response.ok)
-        throw new Error(json.error || 'Unable to obtain records');
-    return json;
+    return request(`/api/records?${params.toString()}`, {}, 'Unable to obtain records');
+}
+
+export async function add({ account_id, trans_date, amount, balance }) {
+    return request(
+        '/api/records',
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                account_id: Number(account_id),
+                trans_date: String(trans_date),
+                amount: Number(amount),
+                balance: Number(balance)
+            }),
+        },
+        'Unable to add requested record'
+    );
+}
+
+export async function update(trans_id, { target_column, set_value }) {
+    const id = encodeURIComponent(String(trans_id));
+    return request(
+        `api/records/${id}`,
+        {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                target_column,
+                set_value: Number(set_value),
+            }),
+        },
+        'Unable to update requested record'
+    );
+}
+
+export async function remove(trans_id) {
+    const id = encodeURIComponent(String(trans_id));
+    return request(`/api/records/${id}`, { method: 'DELETE' }, 'Unable to delete requested record');
 }
