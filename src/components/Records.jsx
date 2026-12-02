@@ -94,9 +94,9 @@ export default function Records({
                     <div className='flex items-center gap-2'>
                         <button type='button' className='modal-button modal-button-3' disabled={Loading}
                             onClick={() => onOpenModal?.('a')}>Add</button>
-                        <button type='button' className='modal-button modal-button-5' disabled={Loading}
+                        <button type='button' className='modal-button modal-button-5' disabled={Loading || !SelectedRow}
                             onClick={() => onOpenModal?.('u')}>Update</button>
-                        <button type='button' className='modal-button modal-button-4' disabled={Loading}
+                        <button type='button' className='modal-button modal-button-4' disabled={Loading || !SelectedRow}
                             onClick={() => onOpenModal?.('d')}>Delete</button>
                     </div>
                 )}
