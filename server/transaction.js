@@ -137,9 +137,10 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 throw e;
             }
             const target_fragment = getTargetFragment(data.trans_date);
-            const call_sequence = str_node === '1'
+            const call_sequence = /*str_node === '1'
                 ? ['1', target_fragment]
-                : [target_fragment, '1'];
+                : [target_fragment, '1'] // has replica divergence */
+                ['1', target_fragment];
             const assigned_id = data.trans_id != null
                 ? String(data.trans_id)
                 : BigInt(`0x${crypto.randomUUID().replace(/-/g, '')}`).toString();
@@ -164,9 +165,10 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             const norm_trans_id = String(data.trans_id);
             const record = await findRecord(norm_trans_id);
             const target_fragment = getTargetFragment(record.content[0].trans_date);
-            const call_sequence = str_node === '1'
+            const call_sequence = /*str_node === '1'
                 ? ['1', target_fragment]
-                : [target_fragment, '1'];
+                : [target_fragment, '1']*/
+                ['1', target_fragment];
             return replicatedWrite(type, call_sequence, update, 200, {
                 trans_id: norm_trans_id,
                 target_column: data.target_column,
@@ -182,9 +184,10 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             const norm_trans_id = String(data.trans_id);
             const record = await findRecord(norm_trans_id);
             const target_fragment = getTargetFragment(record.content[0].trans_date);
-            const call_sequence = str_node === '1'
+            const call_sequence = /*str_node === '1'
                 ? ['1', target_fragment]
-                : [target_fragment, '1'];
+                : [target_fragment, '1']*/
+                ['1', target_fragment];
             return replicatedWrite(type, call_sequence, remove, 200, { trans_id: norm_trans_id, });
         }
     }
