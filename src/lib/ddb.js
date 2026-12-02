@@ -61,7 +61,7 @@ export async function add({ account_id, trans_date, amount, balance }) {
 export async function update(trans_id, { target_column, set_value }) {
     const id = encodeURIComponent(String(trans_id));
     return request(
-        `api/records/${id}`,
+        `/api/records/${id}`,
         {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
