@@ -22,9 +22,9 @@ export async function fetchRecords({
     const params = new URLSearchParams();
     params.set('table', table);
     params.set('page', String(page));
-    if (node !== null)
+    if (node != null && node !== '')
         params.set('node', String(node));
-    if (orderColumn !== null)
+    if (orderColumn != null)
         params.set('order_column', orderColumn);
     if (descending)
         params.set('descending', 'true');
