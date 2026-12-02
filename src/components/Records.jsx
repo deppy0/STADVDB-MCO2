@@ -2,10 +2,13 @@ import { useState } from 'react';
 import { DEFAULT_SORT_COLUMN } from '../App';
 import '../App.css';
 
-export default function Records({ Rows, PageNumber, SortBy, Loading, onMovePage, onSortBy, onRefresh, onSearchQuery }) {
+export default function Records({
+    Rows, SelectedRow = null, ShowTransactionButtons = true, PageNumber, SortBy, Loading,
+    onSelectRow, onOpenModal, onMovePage, onSortBy, onRefresh, onSearchQuery
+}) {
     const [search, setSearch] = useState('');
     const headers = Rows.length > 0 ? Object.keys(Rows[0]) : [];
-    const hasNextPage = Rows.length === 50; // TODO: add pagination on next feat
+    const hasNextPage = Rows.length === 50;
     const HeaderClicked = (column) => {
         if (SortBy.column === column) {
             const direction = SortBy.direction === 'ASC' ? 'DESC' : 'ASC';
@@ -49,15 +52,27 @@ export default function Records({ Rows, PageNumber, SortBy, Loading, onMovePage,
                 </td>
             </tr>
         );
-        return Rows.map((row, rowIndex) => (
-            <tr key={row[headers[0]] ?? rowIndex} className='transition-colors hover:bg-gray-300/90'>
-                {headers.map((col, colIndex) => (
-                    <td key={col} className='whitespace-nowrap px-4 py-3'>
-                        {row[col]}
-                    </td>
-                ))}
-            </tr>
-        ));
+        return Rows.map((row, rowIndex) => {
+            const selected = ShowTransactionButtons && SelectedRow != null
+                && String(SelectedRow.trans_id) === String(row.trans_id);
+            const row_class = selected
+                ? 'table-row-selected cursor-pointer'
+                : ShowTransactionButtons
+                    ? 'table-row cursor-pointer'
+                    : 'table-row';
+            return (
+                <tr key={row[headers[0]] ?? rowIndex} className={row_class} onClick={() => {
+                    if (!ShowTransactionButtons) return;
+                    onSelectRow?.(selected ? null : row)
+                }}>{
+                    headers.map((col) => (
+                        <td key={col} className='whitespace-nowrap px-4 py-3'>
+                            {row[col]}
+                        </td>
+                    ))
+                }</tr>
+            );
+        });
     };
     return (
         <div className='overflow-hidden border border-black bg-white shadow-xs p-2'>
@@ -75,6 +90,16 @@ export default function Records({ Rows, PageNumber, SortBy, Loading, onMovePage,
                     <button type="submit" className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5
                         text-sm font-medium text-slate-700 hover:bg-slate-100">Search</button>
                 </form>
+                {ShowTransactionButtons && (
+                    <div className='flex items-center gap-2'>
+                        <button type='button' className='modal-button modal-button-3' disabled={Loading}
+                            onClick={() => onOpenModal?.('a')}>Add</button>
+                        <button type='button' className='modal-button modal-button-5' disabled={Loading}
+                            onClick={() => onOpenModal?.('u')}>Update</button>
+                        <button type='button' className='modal-button modal-button-4' disabled={Loading}
+                            onClick={() => onOpenModal?.('d')}>Delete</button>
+                    </div>
+                )}
                 <div className='flex items-start gap-2'>
                     <button type='button' disabled={Loading || PageNumber <= 1} onClick={() => onMovePage(PageNumber - 1)}
                         className='rounded-lg border border-black bg-blue px-3 py-2 font-medium text-black disabled:opacity-40'

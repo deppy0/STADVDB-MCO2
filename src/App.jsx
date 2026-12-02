@@ -4,6 +4,7 @@ import { fetchHealth, fetchRecords } from './lib/ddb';
 import Records from './components/Records';
 import Topbar from './components/Topbar';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import Modal from './components/Modal';
 
 export const DEFAULT_SORT_COLUMN = 'trans_id';
 
@@ -34,6 +35,9 @@ function Transactions({ UserView = false }) {
             ? String(nodeInfo.current_node)
             : null
     );
+    const [selectedRow, setSelectedRow] = useState(null);
+    const [modalMode, setModalMode] = useState(null);
+    const [message, setMessage] = useState('');
     const SelectNode = (node) => {
         setSelectedNode(String(node))
         setPageNumber(1);
@@ -50,7 +54,8 @@ function Transactions({ UserView = false }) {
     const GetRecords = useCallback(async () => {
         if (!UserView && activeNode == null)
             return;
-        setTableLoading(true)
+        setTableLoading(true);
+        setSelectedRow(null);
         try {
             const orderColumn = sortBy.column ? `${sortBy.column}` : null;
             const descending = sortBy.direction === 'DESC';
@@ -77,6 +82,12 @@ function Transactions({ UserView = false }) {
         const interval = setInterval(PingHealth, 3000);
         return () => clearInterval(interval);
     }, [UserView, PingHealth]);
+    const HandleTransactionSuccess = (msg) => {
+        setModalMode(null);
+        setSelectedRow(null);
+        setMessage(msg);
+        GetRecords();
+    }
 
     useEffect(() => {
         GetRecords();
@@ -92,16 +103,35 @@ function Transactions({ UserView = false }) {
                 onPingHealth={PingHealth}
                 onChangeNode={SelectNode}
             />
+            {message && (
+                <div className='banner-success'>
+                    <span>{message}</span>
+                    <button type='button' onClick={() => setMessage('')}
+                        className='cursor-pointer font-semibold hover:text-emerald-900'>X</button>
+                </div>
+            )}
             <Records
                 Rows={rows}
+                ShowTransactionButtons={UserView}
+                SelectedRow={selectedRow}
                 SortBy={sortBy}
                 PageNumber={pageNumber}
                 Loading={tableLoading}
+                onSelectRow={setSelectedRow}
+                onOpenModal={setModalMode}
                 onSortBy={SortBy}
                 onMovePage={MovePage}
                 onRefresh={GetRecords}
                 onSearchQuery={SearchQuery}
             />
+            {UserView && (
+                <Modal
+                    Mode={modalMode}
+                    RecordInfo={selectedRow}
+                    onClose={() => setModalMode(null)}
+                    onSuccess={HandleTransactionSuccess}
+                />
+            )}
         </>
     );
 }
