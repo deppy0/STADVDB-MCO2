@@ -3,15 +3,14 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { pools, current_node } = require('./db');
-const { makeTransaction } = require('./transaction')
+const { makeTransaction } = require('./transaction');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-function getOriginNode(req) {
-    const raw = req.body?.origin_node ?? req.query?.origin_node;
-    return raw !== null && raw !== undefined && raw !== '' ? raw : current_node;
+function isConnectionError(e) {
+    return Boolean(e?.fatal || e?.code === 'ER_SERVER_SHUTDOWN');
 }
 
 function sendErr(res, err) {
@@ -22,6 +21,89 @@ function sendErr(res, err) {
     });
 }
 
+function getOriginNode(req) {
+    const raw = req.body?.origin_node ?? req.query?.origin_node;
+    return raw !== null && raw !== undefined && raw !== '' ? raw : current_node;
+}
+
+function makeSelect(req_query, offset, limit) {
+    const params = [];
+    let select_clause = '*';
+    const {
+        select_column,
+        table,
+        search_column,
+        search_query,
+        order_column,
+        descending
+    } = req_query || {};
+    if (typeof select_column === 'string' && select_column.length > 0) {
+        select_clause = '??';
+        params.push(select_column.split(','));
+    }
+    params.push(table || 'trans_fact');
+    let where_clause = '';
+    if (search_column != null && search_query != null && search_column !== '') {
+        where_clause = 'WHERE ?? LIKE ?';
+        params.push(search_column, search_query);
+    }
+    let order_cols = [];
+    let isDescending = false;
+    let order_by_clause = '';
+    if (typeof order_column === 'string' && order_column.length > 0) {
+        order_cols = order_column.split(',').map((c) => c.trim()).filter(Boolean);
+        isDescending = descending === 'true';
+        const direction = isDescending ? 'DESC' : 'ASC';
+        if (order_cols.length > 0) {
+            order_by_clause = `ORDER BY ${order_cols.map(() => `?? ${direction}`).join(', ')}`;
+            params.push(...order_cols);
+        }
+    }
+    params.push(offset, limit);
+    const select = `
+        SELECT ${select_clause}
+        FROM ??
+        ${where_clause}
+        ${order_by_clause}
+        LIMIT ?, ?
+    `;
+    return { select, params, order_cols, descending: isDescending };
+}
+
+function compareValues(a, b) {
+    if (a == null && b == null)
+        return 0;
+    if (a == null)
+        return -1;
+    if (b == null)
+        return 1;
+    if (a instanceof Date && b instanceof Date)
+        return a.getTime() - b.getTime();
+    const str = [String(a).trim, String(b).trim];
+    const re_number = /^-?[0-9]+$/;
+    if (re_number.test(str[0]) && re_number.test(str[1])) {
+        const big = [BigInt(str[0]), BigInt(str[1])];
+        return big[0] < big[1] ? -1 : big[0] > big[1] ? 1 : 0;
+    }
+    const num = [Number(a), Number(b)];
+    if (!Number.isNaN(num[0]) && !Number.isNaN(num[1]) && str[0] !== '' && str[1] !== '')
+        return num[0] - num[1];
+    return str[0].localeCompare(str[1]);
+}
+
+function combineRows(rows, order_cols, descending) {
+    if (order_cols.length === 0)
+        return rows;
+    const sort_dir = descending ? -1 : 1;
+    return rows.sort((a, b) => {
+        for (const c of order_cols) {
+            const comparison = compareValues(a[c], b[c]);
+            if (comparison !== 0)
+                return comparison * sort_dir;
+        }
+        return 0;
+    });
+}
 
 app.get('/api/health', async (req, res) => {
     async function checkNode(pools, node) {
@@ -42,42 +124,68 @@ app.get('/api/health', async (req, res) => {
     res.json({ current_node, node_status, });
 });
 
-app.get('/api/records', async(req, res) => {
-    const target_node = Number(req.query.node) || current_node;
+app.get('/api/records', async (req, res) => {
     const target_page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const PER_PAGE = 50;
     const OFFSET = PER_PAGE * (target_page - 1);
-    if (!pools[target_node])
-        return res.status(400).json({ error: `node not found` });
-    try {
-        const params = [];
-        let select_clause = '*';
-        if (typeof req.query.select_column === 'string' && req.query.select_column.length > 0) {
-            select_clause = '??';
-            params.push(req.query.select_column.split(','));
+    if (req.query.node !== undefined && req.query.node !== '') {
+        const target_node = req.query.node;
+        if (!pools[target_node])
+            return res.status(400).json({ error: `${target_node} is not a node in the pool` });
+        try {
+            const { select, params } = makeSelect(req.query, OFFSET, PER_PAGE);
+            const [rows] = await pools[target_node].query(select, params);
+            return res.json({ node: target_node, count: rows.length, data: rows });
+        } catch (e) {
+            const status = isConnectionError(e) ? 503 : 500;
+            return res.status(status).json({ error: `${e.code} - ${e.message}` });
         }
-        params.push(req.query.table || 'trans_fact');
-        let where_clause = '';
-        if (req.query.search_column != null && req.query.search_query != null) {
-            where_clause = 'WHERE ?? LIKE ?'
-            params.push(req.query.search_column, req.query.search_query);
-        }
-        let order_by_clause = '';
-        if (typeof req.query.order_column === 'string' && req.query.order_column.length > 0) {
-            const cols = req.query.order_column.split(',');
-            const direction = req.query.descending === 'true' ? ' DESC' : '';
-            order_by_clause = `ORDER BY ${cols.map(() => `?? ${direction}`).join(', ')}`;
-            params.push(...cols);
-        }
-        params.push(OFFSET, PER_PAGE);
-        const query = `SELECT ${select_clause} FROM ?? ${where_clause} ${order_by_clause} LIMIT ?, ?`
-        const [rows] = await pools[target_node].query(query, params);
-        res.json({ node: target_node, count: rows.length, data: rows, });
-    } catch (e) {
-        res.status(500).json({ error: `${e.code} - ${e.message}` });
     }
+    try {
+        const { select, params } = makeSelect(req.query, OFFSET, PER_PAGE);
+        const [rows] = await pools['1'].query(select, params);
+        return res.json({
+            mode: 'user',
+            sources: ['1'],
+            partial: false,
+            page: target_page,
+            count: rows.length,
+            data: rows,
+        });
+    } catch (e) {
+        if (!isConnectionError(e))
+            return res.status(500).json({ error: `${e.code} - ${e.message}` });
+    }
+    const { select, params, order_cols, descending } = makeSelect(req.query, 0, OFFSET + PER_PAGE);
+    const fragments = ['2', '3'];
+    const promise = await Promise.allSettled(fragments.map((node) => pools[node].query(select, params)));
+    const all_rows = [];
+    const sources = [];
+    for (let i = 0; i < fragments.length; i++) {
+        const result = promise[i];
+        if (result.status === 'fulfilled') {
+            const [rows] = result.value;
+            all_rows.push(...rows);
+            sources.push(fragments[i]);
+        } else if (!isConnectionError(outcome.reason)) {
+            const e = outcome.reason;
+            return res.status(500).json({ error: `${e.code} - ${e.message}` });
+        }
+    }
+    if (sources.length === 0)
+        res.status(503).json({ error: 'Service is currently unavailable.' });
+    const combined = combineRows(all_rows, order_cols, descending);
+    const pages = combined.slice(OFFSET, OFFSET + PER_PAGE);
+    const partial = sources.length < fragments.length;
+    return res.status(partial ? 207 : 200).json({
+        mode: 'user',
+        sources,
+        partial,
+        page: target_page,
+        count: pages.length,
+        data: pages,
+    });
 });
-
 
 app.get('/api/records/:trans_id', async (req, res) => {
     try {
