@@ -20,6 +20,11 @@ export default function Modal({ Mode, RecordInfo, onClose, onSuccess }) {
             setTransDate('');
             setAmount('');
             setBalance('');
+        } else if (Mode === 'u' && RecordInfo) {
+            setAccountId(String(RecordInfo.account_id ?? ''));
+            setTransDate(formatDate(RecordInfo.trans_date));
+            setAmount(String(RecordInfo.amount ?? ''));
+            setBalance(String(RecordInfo.balance ?? ''));
         }
     }, [Mode, RecordInfo]);
     useEffect(() => {
@@ -32,10 +37,6 @@ export default function Modal({ Mode, RecordInfo, onClose, onSuccess }) {
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [isSubmitting, Mode, onClose]);
-    const HandleDateChanged = (e) => {
-        const fmtd = new Date(e.target.value).toLocaleDateString('en-CA');
-        setTransDate(fmtd);
-    };
     const ValidateNumerics = () => {
         const field_account_id = Number(accountId);
         const field_amount = Number(amount);
@@ -62,17 +63,16 @@ export default function Modal({ Mode, RecordInfo, onClose, onSuccess }) {
                     field_amount,
                     field_balance
                 } = ValidateNumerics();
-                const date_today = new Date();
-                const yyyy_mm_dd = new Date(transDate);
+                const today = new Date().toLocaleDateString('en-CA');
                 if (error)
                     return setError(error);
-                if (re_date.test(yyyy_mm_dd) || date_today < yyyy_mm_dd)
+                if (!re_date.test(transDate) || today < transDate)
                     return setError(`"trans_date" should be before today and is in YYYY-MM-DD format`);
                 setIsSubmitting(true);
                 try {
                     await add({
                         account_id: field_account_id,
-                        trans_date: yyyy_mm_dd.toLocaleDateString('en-CA'),
+                        trans_date: transDate,
                         amount: field_amount,
                         balance: field_balance,
                     });
@@ -133,7 +133,7 @@ export default function Modal({ Mode, RecordInfo, onClose, onSuccess }) {
     if ((Mode === 'u' || Mode === 'd') && !RecordInfo)
         return null;
     return (
-        <div className='modal-backdrop' onClick={() => { if (isSubmitting) onClose(); }}>
+        <div className='modal-backdrop' onClick={() => { if (!isSubmitting) onClose(); }}>
             <div className='modal-card' onClick={(e) => e.stopPropagation()}>
                 <div className='modal-header'>
                     <h2 className='font-semibold'>{
@@ -179,7 +179,7 @@ export default function Modal({ Mode, RecordInfo, onClose, onSuccess }) {
                                 <input
                                     type='date'
                                     value={transDate}
-                                    onChange={(e) => HandleDateChanged(e)}
+                                    onChange={(e) => setTransDate(e.target.value)}
                                     onKeyDown={(e) => { if (e.key !== 'Tab') e.preventDefault() }}
                                     className={Mode === 'u' ? 'input-readonly' : 'input-field'}
                                     required={Mode === 'a' || Mode == 'u'}
