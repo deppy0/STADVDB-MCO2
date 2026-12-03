@@ -19,7 +19,7 @@ function checkUInt128gt0(n) {
     return false;
 }
 
-async function insert(connection, { account_id, trans_date, amount, balance, trans_id = null }) {
+async function insert(connection, { account_id, trans_date, amount, balance, trans_id = null, isRecovery = false }) {
     if (!connection || typeof connection.query !== 'function') {
         const e = new Error('Invalid connection parameter for insert');
         e.status = 400;
@@ -77,6 +77,15 @@ async function insert(connection, { account_id, trans_date, amount, balance, tra
         }
     } catch (e) {
         if (e.code === 'ER_DUP_ENTRY') {
+            if (isRecovery) {
+                return {
+                    status: 200,
+                    content: {
+                        assigned_pk: trans_id != null ? String(trans_id) : null,
+                        already_applied: true,
+                    },
+                };
+            }
             const ex = new Error(`An entry with trans_id of ${trans_id} already exists`);
             ex.status = 409;
             throw ex;
@@ -93,7 +102,7 @@ async function insert(connection, { account_id, trans_date, amount, balance, tra
     }
 }
 
-async function update(connection, { trans_id, target_column, set_value }) {
+async function update(connection, { trans_id, target_column, set_value, isRecovery = false }) {
     if (!connection || typeof connection.query !== 'function') {
         const e = new Error('Invalid connection parameter for update');
         e.status = 400;
@@ -137,6 +146,12 @@ async function update(connection, { trans_id, target_column, set_value }) {
             [norm_trans_id]
         );
         if (rows.length === 0) {
+            if (isRecovery) {
+                return {
+                    status: 200,
+                    content: { already_applied: true },
+                };
+            }
             const e = new Error('Unable to perform update as trans_id points to a non-existent row');
             e.status = 404;
             throw e;
@@ -162,7 +177,7 @@ async function update(connection, { trans_id, target_column, set_value }) {
     }
 }
 
-async function remove(connection, { trans_id }) {
+async function remove(connection, { trans_id, isRecovery = false }) {
     if (!connection || typeof connection.query !== 'function') {
         const e = new Error('Invalid connection parameter for delete');
         e.status = 400;
@@ -180,6 +195,12 @@ async function remove(connection, { trans_id }) {
             [norm_trans_id]
         );
         if (rows.length === 0) {
+            if (isRecovery) {
+                return {
+                    status: 200,
+                    content: { already_applied: true },
+                };
+            }
             const e = new Error('Unable to perform delete as trans_id points to a non-existent row');
             e.status = 404;
             throw e;

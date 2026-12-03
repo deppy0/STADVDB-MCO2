@@ -8,7 +8,14 @@ const {
     update,
     remove
 } = require('./crud');
-const { log } = require('./recovery');
+const {
+    logStart,
+    logWrite,
+    markNodeApplied,
+    logCommit,
+    logAbort,
+} = require('./recovery');
+
 const SPLIT_DATE = new Date('1995-07-01').toISOString();
 
 function getTargetFragment(trans_date) {
@@ -62,22 +69,26 @@ async function findRecord(trans_id, origin_node = '1') {
     throw e;
 }
 
-async function replicatedWrite(type, call_sequence, callback, success, params) {
+async function replicatedWrite(type, origin_node, call_sequence, callback, success, params) {
+    const tx_id = await logStart(origin_node);
+    await logWrite(tx_id, origin_node, call_sequence, type, params);
+
     const call_results = [];
-    let successful_node = null;
-    let failed_node = null;
+    const succeeded_nodes = [];
+
     for (const s of call_sequence) {
         try {
             const result = await wrapTransaction(s, callback, params);
-            successful_node ??= s;
+            succeeded_nodes.push(s);
             call_results.push({
                 node: s,
                 ...result,
             });
         } catch (e) {
-            if (e.status || !(e.fatal || e.code === 'ER_SERVER_SHUTDOWN'))
+            if (e.status || !(e.fatal || e.code === 'ER_SERVER_SHUTDOWN')) {
+                await logAbort(tx_id, origin_node);
                 throw e;
-            failed_node ??= s;
+            }
             call_results.push({
                 node: s,
                 status: 503,
@@ -86,27 +97,30 @@ async function replicatedWrite(type, call_sequence, callback, success, params) {
             });
         }
     }
+
     const content = Object.fromEntries(
         call_results.map(({ node, ...etc }) => [node, etc])
     );
-    if (call_results.every((t) => !t.error)) {
-        return {
-            status: success,
-            content,
+
+    if (succeeded_nodes.length > 0) {
+        await logCommit(tx_id, origin_node);
+        for (const node of succeeded_nodes) {
+            await markNodeApplied(tx_id, node);
         }
-    }
-    if (!call_results.every((t) => t.error)) {
-        await log({
-            source: successful_node,
-            target: failed_node,
-            operation: type,
-            payload: params,
-        });
+
+        if (call_results.every((t) => !t.error)) {
+            return {
+                status: success,
+                content,
+            };
+        }
         return {
             status: 207,
             content,
-        }
+        };
     }
+
+    await logAbort(tx_id, origin_node);
     const e = new Error(`Cannot perform ${type} because service is unavailable`);
     e.status = 503;
     throw e;
@@ -120,7 +134,7 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
     }
     const str_node = String(origin_node);
     if (!Object.keys(pools).includes(str_node)) {
-        const e = new Error(`Specified origin node \'${str_node}\' cannot be found in the pool`);
+        const e = new Error(`Specified origin node '${str_node}' cannot be found in the pool`);
         e.status = 404;
         throw e;
     }
@@ -137,15 +151,13 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 throw e;
             }
             const target_fragment = getTargetFragment(data.trans_date);
-            const call_sequence = /*str_node === '1'
-                ? ['1', target_fragment]
-                : [target_fragment, '1']; // has replica divergence */
-                ['1', target_fragment];
+            const call_sequence = ['1', target_fragment];
+                
             const assigned_id = data.trans_id != null
                 ? String(data.trans_id)
                 : BigInt(`0x${crypto.randomUUID().replace(/-/g, '')}`).toString();
             const norm_trans_date = parseISODate(data.trans_date).slice(0, 10);
-            return replicatedWrite(type, call_sequence, insert, 201, {
+            return replicatedWrite(type, str_node, call_sequence, insert, 201, {
                 trans_id: assigned_id,
                 account_id: data.account_id,
                 trans_date: norm_trans_date,
@@ -166,7 +178,7 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             const record = await findRecord(norm_trans_id, str_node);
             const target_fragment = getTargetFragment(record.content[0].trans_date);
             const call_sequence = ['1', target_fragment];
-            return replicatedWrite(type, call_sequence, update, 200, {
+            return replicatedWrite(type, str_node, call_sequence, update, 200, {
                 trans_id: norm_trans_id,
                 target_column: data.target_column,
                 set_value: data.set_value,
@@ -182,7 +194,9 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             const record = await findRecord(norm_trans_id, str_node);
             const target_fragment = getTargetFragment(record.content[0].trans_date);
             const call_sequence = ['1', target_fragment];
-            return replicatedWrite(type, call_sequence, remove, 200, { trans_id: norm_trans_id, });
+            return replicatedWrite(type, str_node, call_sequence, remove, 200, {
+                trans_id: norm_trans_id,
+            });
         }
     }
 }
