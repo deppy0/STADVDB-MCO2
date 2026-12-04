@@ -1,12 +1,9 @@
 const { createClient } = require('@supabase/supabase-js');
 require('dotenv').config();
 const {
-    parseISODate,
-    checkUInt128gt0,
     wrapLock,
     wrapTransaction,
     insert,
-    select,
     update,
     remove
 } = require('./crud');
@@ -187,14 +184,14 @@ function startAutoRecovery(intervalMs) {
                 try {
                     await pool.query('SELECT 1');
                     if (!nodeStatus[node]) {
-                        console.log(`Node ${node} is back online. Running automatic recovery...`);
+                        /*console.log(`Node ${node} is back online.`);*/
                         nodeStatus[node] = true;
                         dirtyNodes.add(node);
                     }
-                    const res = await safeRecoverNode(node);
-                    if (res && res.redone > 0) {
+                    /*const res = */await safeRecoverNode(node);
+                    /*if (res && res.redone > 0) {
                         console.log(`Auto-recovered Node ${node}:`, res);
-                    }
+                    }*/
                 } catch (_) {
                     if (nodeStatus[node]) {
                         console.warn(`Node ${node} went offline.`);
