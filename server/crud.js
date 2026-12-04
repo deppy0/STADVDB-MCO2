@@ -1,6 +1,7 @@
 const { pools } = require('./db');
 const MAX_UINT128 = (1n << 128n) - 1n;
 const ISOLATION_LEVEL = 'REPEATABLE READ';
+const locks = new Map();
 
 function parseISODate(dt) {
     if (!dt)
@@ -257,6 +258,23 @@ async function select(connection, { trans_id }) {
     }
 }
 
+async function wrapLock(trans_id, funct) {
+    const tid = String(trans_id);
+    const previous_lock = locks.get(tid) ?? Promise.resolve();
+    let release = null;
+    const current_lock = new Promise((res) => release = res);
+    const tail = previous_lock.then(() => current_lock);
+    locks.set(tid, tail);
+    await previous_lock;
+    try {
+        return await funct();
+    } finally {
+        release();
+        if (locks.get(tid) === tail)
+            locks.delete(tid);
+    }
+}
+
 async function wrapTransaction(node, callback, params = {}) {
     const node_key = String(node);
     if (!Object.keys(pools).includes(node_key)) {
@@ -305,6 +323,7 @@ async function wrapTransaction(node, callback, params = {}) {
 module.exports = {
     parseISODate,
     checkUInt128gt0,
+    wrapLock,
     wrapTransaction,
     insert,
     select,

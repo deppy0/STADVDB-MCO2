@@ -260,12 +260,14 @@ if (fs.existsSync(dist)) {
     })
 }
 
-app.post('/recover/:node', async (req, res, next) => {
+app.post('/recover/:node', async (req, res) => {
     try {
+        if (req.params.node == null || req.params.node === '' || !pools[req.params.node])
+            return res.status(400).json({ error: 'Node not found in pool' });
         const result = await safeRecoverNode(req.params.node);
         res.status(200).json(result || { message: 'Recovery already in progress' });
     } catch (err) {
-        next(err);
+        sendErr(res, err);
     }
 });
 

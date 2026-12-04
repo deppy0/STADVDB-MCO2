@@ -3,6 +3,7 @@ require('dotenv').config();
 const {
     parseISODate,
     checkUInt128gt0,
+    wrapLock,
     wrapTransaction,
     insert,
     select,
@@ -145,7 +146,7 @@ async function recoverNode(node){
         e.status = 500;
         throw e;
     }
-
+    
     // prevent crash sa map kapag null by passing empty array
     const committedTxSet = new Set((commitRows || []).map((row) => row.tx_id));
     let redone = 0;
@@ -158,17 +159,16 @@ async function recoverNode(node){
         }
         const handler = OPERATION_MAP[entry.operation];
         if (!handler) continue;
-
-        await wrapTransaction(target, handler, {
-            ...entry.payload, 
-            isRecovery: true,
+        await wrapLock(entry.payload.trans_id, async () => {
+                await wrapTransaction(target, handler, {
+                    ...entry.payload,
+                    isRecovery: true,
+                });
+                await markNodeApplied(entry.tx_id, target);
         });
-
-        await markNodeApplied(entry.tx_id, target);
-        redone++
+        redone++;
     }
     return { node: target, redone, skipped_uncommitted };
-    
 }
 
 async function safeRecoverNode(node_id) {
