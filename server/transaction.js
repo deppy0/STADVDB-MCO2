@@ -15,6 +15,8 @@ const {
     markNodeApplied,
     logCommit,
     logAbort,
+    markNodeDirty,
+    ensureNodeRecovered,
 } = require('./recovery');
 
 const SPLIT_DATE = new Date('1995-07-01').toISOString();
@@ -79,6 +81,7 @@ async function replicatedWrite(type, origin_node, call_sequence, callback, succe
 
     for (const s of call_sequence) {
         try {
+            await ensureNodeRecovered(s);
             const result = await wrapTransaction(s, callback, params);
             succeeded_nodes.push(s);
             call_results.push({
@@ -90,6 +93,7 @@ async function replicatedWrite(type, origin_node, call_sequence, callback, succe
                 await logAbort(tx_id, origin_node);
                 throw e;
             }
+            markNodeDirty(s);
             call_results.push({
                 node: s,
                 status: 503,
@@ -156,6 +160,7 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 ? String(data.trans_id)
                 : BigInt(`0x${crypto.randomUUID().replace(/-/g, '')}`).toString();
             const norm_trans_date = parseISODate(data.trans_date).slice(0, 10);
+            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
             return wrapLock(assigned_id, () => {
                 return replicatedWrite(type, str_node, call_sequence, insert, 201, {
                     trans_id: assigned_id,
@@ -176,6 +181,7 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 throw e;
             }
             const norm_trans_id = String(data.trans_id);
+            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
             return wrapLock(norm_trans_id, async () => {
                 const record = await findRecord(norm_trans_id, str_node);
                 const target_fragment = getTargetFragment(record.content[0].trans_date);
@@ -194,6 +200,7 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 throw e;
             }
             const norm_trans_id = String(data.trans_id);
+            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
             return wrapLock(norm_trans_id, async () => {
                 const record = await findRecord(norm_trans_id, str_node);
                 const target_fragment = getTargetFragment(record.content[0].trans_date);

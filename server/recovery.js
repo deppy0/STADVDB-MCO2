@@ -20,8 +20,9 @@ const OPERATION_MAP = {
     delete: remove,
 };
 
-const activeRecoveries = new Set();
+const activeRecoveries = new Map();
 const nodeStatus = { '1': true, '2': true, '3': true };
+const dirtyNodes = new Set(['1', '2', '3']);
 
 async function log({ source, target, operation, payload }) {
     console.warn('Replication missed: ', {
@@ -99,6 +100,7 @@ async function logAbort(tx_id, source_node) {
         source_node: String(source_node),
     });
     if (err) {
+        await markNodeApplied(tx_id, source_node);
         const e = new Error(`Failed to write ABORT log: ${err.message}`);
         e.status = 500;
         throw e;
@@ -184,33 +186,69 @@ async function safeRecoverNode(node_id) {
 }
 
 function startAutoRecovery(intervalMs) {
-    for (const node of Object.keys(pools)) {
-        safeRecoverNode(node).catch((err) =>
-            console.error(`Startup recovery failed for node ${node}:`, err.message)
+    async function pollOnce() {
+        await Promise.allSettled(
+            Object.entries(pools).map(async ([node, pool]) => {
+                try {
+                    await pool.query('SELECT 1');
+                    if (!nodeStatus[node]) {
+                        console.log(`Node ${node} is back online. Running automatic recovery...`);
+                        nodeStatus[node] = true;
+                        dirtyNodes.add(node);
+                    }
+                    const res = await safeRecoverNode(node);
+                    if (res && res.redone > 0) {
+                        console.log(`Auto-recovered Node ${node}:`, res);
+                    }
+                } catch (_) {
+                    if (nodeStatus[node]) {
+                        console.warn(`Node ${node} went offline.`);
+                        nodeStatus[node] = false;
+                        dirtyNodes.add(node);
+                    }
+                }
+            })
         );
+        setTimeout(pollOnce, intervalMs);
     }
 
-    setInterval(async () => {
-        for (const [node, pool] of Object.entries(pools)) {
-            try {
-                await pool.query('SELECT 1');
-                if (!nodeStatus[node]) {
-                    console.log(`Node ${node} is back online. Running automatic recovery...`);
-                    nodeStatus[node] = true;
-                }
-                const res = await safeRecoverNode(node);
-                if (res && res.redone > 0) {
-                    console.log(`Auto-recovered Node ${node}:`, res);
-                }
-            } catch (_) {
-                if (nodeStatus[node]) {
-                    console.warn(`Node ${node} went offline.`);
-                    nodeStatus[node] = false;
-                }
-            }
-        }
-    }, intervalMs);
+    pollOnce();
 }
+
+// helper function for marking dirty nodes
+function markNodeDirty(node_id) {
+    dirtyNodes.add(String(node_id));
+}
+
+async function safeRecoverNode(node_id) {
+    const target = String(node_id);
+    if (activeRecoveries.has(target)) {
+        return activeRecoveries.get(target);
+    }
+    const promise = (async () => {
+        const res = await recoverNode(target);
+        dirtyNodes.delete(target);
+        return res;
+    })();
+    activeRecoveries.set(target, promise);
+    try {
+        return await promise;
+    } finally {
+        activeRecoveries.delete(target);
+    }
+}
+
+async function ensureNodeRecovered(node_id) {
+    const target = String(node_id);
+    if (!dirtyNodes.has(target) && !activeRecoveries.has(target)) return;
+    try {
+        await safeRecoverNode(target);
+    } catch (_) {
+        // replicateWrite will handle this so blank
+    }
+}
+
+
 module.exports = {
     log,
     logStart,
@@ -221,4 +259,6 @@ module.exports = {
     recoverNode,
     safeRecoverNode,
     startAutoRecovery,
+    markNodeDirty,
+    ensureNodeRecovered,
 };
