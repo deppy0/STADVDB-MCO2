@@ -100,12 +100,19 @@ async function logAbort(tx_id, source_node) {
         source_node: String(source_node),
     });
     if (err) {
-        await markNodeApplied(tx_id, source_node);
         const e = new Error(`Failed to write ABORT log: ${err.message}`);
         e.status = 500;
         throw e;
     }
+    const { error: mark_err } = await supabase.from('recovery_logs')
+        .update({ is_applied: true })
+        .eq('tx_id', tx_id)
+        .eq('record_type', 'WRITE');
+    if (mark_err) {
+        console.warn(`Failed to close aborted WRITE logs for ${tx_id}:`, mark_err.message);
+    }
 }
+
 //dito yung pagmark ung naapply na yung log sa actual db (as per deferred update)
 async function markNodeApplied(tx_id, target_node){
     const { error: err } = await supabase.from('recovery_logs').update({ 
@@ -171,18 +178,6 @@ async function recoverNode(node){
         redone++;
     }
     return { node: target, redone, skipped_uncommitted };
-}
-
-async function safeRecoverNode(node_id) {
-    const target = String(node_id);
-    if (activeRecoveries.has(target)) return null;
-
-    activeRecoveries.add(target);
-    try {
-        return await recoverNode(target);
-    } finally {
-        activeRecoveries.delete(target);
-    }
 }
 
 function startAutoRecovery(intervalMs) {

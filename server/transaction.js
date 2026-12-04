@@ -160,7 +160,6 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 ? String(data.trans_id)
                 : BigInt(`0x${crypto.randomUUID().replace(/-/g, '')}`).toString();
             const norm_trans_date = parseISODate(data.trans_date).slice(0, 10);
-            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
             return wrapLock(assigned_id, () => {
                 return replicatedWrite(type, str_node, call_sequence, insert, 201, {
                     trans_id: assigned_id,
@@ -181,6 +180,9 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 throw e;
             }
             const norm_trans_id = String(data.trans_id);
+            const record = await findRecord(norm_trans_id, str_node);
+            const target_fragment = getTargetFragment(record.content[0].trans_date);
+            const call_sequence = ['1', target_fragment];
             await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
             return wrapLock(norm_trans_id, async () => {
                 const record = await findRecord(norm_trans_id, str_node);
@@ -200,6 +202,9 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
                 throw e;
             }
             const norm_trans_id = String(data.trans_id);
+            const record = await findRecord(norm_trans_id, str_node);
+            const target_fragment = getTargetFragment(record.content[0].trans_date);
+            const call_sequence = ['1', target_fragment];
             await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
             return wrapLock(norm_trans_id, async () => {
                 const record = await findRecord(norm_trans_id, str_node);
