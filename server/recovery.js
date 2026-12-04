@@ -222,7 +222,8 @@ async function safeRecoverNode(node_id) {
     }
     const promise = (async () => {
         const res = await recoverNode(target);
-        dirtyNodes.delete(target);
+        if (res.skipped_uncommitted === 0)        
+            dirtyNodes.delete(target);
         return res;
     })();
     activeRecoveries.set(target, promise);
