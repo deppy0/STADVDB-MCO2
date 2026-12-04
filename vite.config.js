@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     server: {
       proxy: {
-        '/api': `http://localhost:${env.VITE_PORT || 3000}`,
+        '/api': `http://localhost:${env.VITE_SERVER_PORT || 9217}`,
       },
     },
   };

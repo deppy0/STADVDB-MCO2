@@ -1,5 +1,6 @@
 export const default_table = 'trans_fact';
 export const per_page = 50;
+const url_prefix = import.meta.env.VITE_SERVER_URL || '';
 
 async function request(url, options = {}, fallbackMsg = 'Error on request') {
     const response = await fetch(url, options);
@@ -10,7 +11,7 @@ async function request(url, options = {}, fallbackMsg = 'Error on request') {
 }
 
 export async function fetchHealth() {
-    return request('/api/health', {}, 'Unable to check for node health');
+    return request(`${url_prefix}/api/health`, {}, 'Unable to check for node health');
 }
 
 export async function fetchRecords({
@@ -38,12 +39,12 @@ export async function fetchRecords({
     }
     if (Array.isArray(selectColumns) && selectColumns.length > 0)
         selectColumns.forEach((c) => params.append('select_column', c));
-    return request(`/api/records?${params.toString()}`, {}, 'Unable to obtain records');
+    return request(`${url_prefix}/api/records?${params.toString()}`, {}, 'Unable to obtain records');
 }
 
 export async function add({ account_id, trans_date, amount, balance }) {
     return request(
-        '/api/records',
+        `${url_prefix}/api/records`,
         {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -61,7 +62,7 @@ export async function add({ account_id, trans_date, amount, balance }) {
 export async function update(trans_id, { target_column, set_value }) {
     const id = encodeURIComponent(String(trans_id));
     return request(
-        `/api/records/${id}`,
+        `${url_prefix}/api/records/${id}`,
         {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -76,5 +77,5 @@ export async function update(trans_id, { target_column, set_value }) {
 
 export async function remove(trans_id) {
     const id = encodeURIComponent(String(trans_id));
-    return request(`/api/records/${id}`, { method: 'DELETE' }, 'Unable to delete requested record');
+    return request(`${url_prefix}/api/records/${id}`, { method: 'DELETE' }, 'Unable to delete requested record');
 }

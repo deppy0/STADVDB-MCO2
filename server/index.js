@@ -1,5 +1,6 @@
-require('dotenv').config();
-
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 const { pools, current_node } = require('./db');
@@ -79,7 +80,7 @@ function compareValues(a, b) {
         return 1;
     if (a instanceof Date && b instanceof Date)
         return a.getTime() - b.getTime();
-    const str = [String(a).trim, String(b).trim];
+    const str = [String(a).trim(), String(b).trim()];
     const re_number = /^-?[0-9]+$/;
     if (re_number.test(str[0]) && re_number.test(str[1])) {
         const big = [BigInt(str[0]), BigInt(str[1])];
@@ -167,13 +168,13 @@ app.get('/api/records', async (req, res) => {
             const [rows] = result.value;
             all_rows.push(...rows);
             sources.push(fragments[i]);
-        } else if (!isConnectionError(outcome.reason)) {
-            const e = outcome.reason;
+        } else if (!isConnectionError(result.reason)) {
+            const e = result.reason;
             return res.status(500).json({ error: `${e.code} - ${e.message}` });
         }
     }
     if (sources.length === 0)
-        res.status(503).json({ error: 'Service is currently unavailable.' });
+        return res.status(503).json({ error: 'Service is currently unavailable.' });
     const combined = combineRows(all_rows, order_cols, descending);
     const pages = combined.slice(OFFSET, OFFSET + PER_PAGE);
     const partial = sources.length < fragments.length;
@@ -247,7 +248,17 @@ app.delete('/api/records/:trans_id', async (req, res) => {
     }
 });
 
-const PORT = process.env.PORT || 3000;
+
+const dist = path.join(__dirname, '..', 'dist');
+if (fs.existsSync(dist)) {
+    app.use(express.static(dist));
+    app.use((req, res, next) => {
+        if (req.method !== 'GET' || req.path.startsWith('/api'))
+            return next();
+        res.sendFile(path.join(dist, 'index.html'));
+    })
+}
+const PORT = process.env.PORT || 9217;
 app.listen(PORT, () => {
     console.log(`Node #${current_node} running on PORT ${PORT}`);
 });
