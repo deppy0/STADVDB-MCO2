@@ -2,6 +2,7 @@ const { pools, current_node } = require('./db');
 const {
     parseISODate,
     checkUInt128gt0,
+    wrapLock,
     wrapTransaction,
     insert,
     select,
@@ -14,6 +15,8 @@ const {
     markNodeApplied,
     logCommit,
     logAbort,
+    markNodeDirty,
+    ensureNodeRecovered,
 } = require('./recovery');
 
 const SPLIT_DATE = new Date('1995-07-01').toISOString();
@@ -75,6 +78,7 @@ async function replicatedWrite(type, origin_node, call_sequence, callback, succe
 
     const call_results = [];
     const succeeded_nodes = [];
+    const failed_nodes = [];
 
     for (const s of call_sequence) {
         try {
@@ -89,6 +93,8 @@ async function replicatedWrite(type, origin_node, call_sequence, callback, succe
                 await logAbort(tx_id, origin_node);
                 throw e;
             }
+            failed_nodes.push(s);
+            markNodeDirty(s);
             call_results.push({
                 node: s,
                 status: 503,
@@ -103,11 +109,12 @@ async function replicatedWrite(type, origin_node, call_sequence, callback, succe
     );
 
     if (succeeded_nodes.length > 0) {
-        await logCommit(tx_id, origin_node);
         for (const node of succeeded_nodes) {
             await markNodeApplied(tx_id, node);
         }
-
+        await logCommit(tx_id, origin_node);
+        for (const s of failed_nodes)
+            markNodeDirty(s);
         if (call_results.every((t) => !t.error)) {
             return {
                 status: success,
@@ -119,7 +126,7 @@ async function replicatedWrite(type, origin_node, call_sequence, callback, succe
             content,
         };
     }
-
+    
     await logAbort(tx_id, origin_node);
     const e = new Error(`Cannot perform ${type} because service is unavailable`);
     e.status = 503;
@@ -152,17 +159,19 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             }
             const target_fragment = getTargetFragment(data.trans_date);
             const call_sequence = ['1', target_fragment];
-                
             const assigned_id = data.trans_id != null
                 ? String(data.trans_id)
                 : BigInt(`0x${crypto.randomUUID().replace(/-/g, '')}`).toString();
             const norm_trans_date = parseISODate(data.trans_date).slice(0, 10);
-            return replicatedWrite(type, str_node, call_sequence, insert, 201, {
-                trans_id: assigned_id,
-                account_id: data.account_id,
-                trans_date: norm_trans_date,
-                amount: data.amount,
-                balance: data.balance,
+            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
+            return wrapLock(assigned_id, () => {
+                return replicatedWrite(type, str_node, call_sequence, insert, 201, {
+                    trans_id: assigned_id,
+                    account_id: data.account_id,
+                    trans_date: norm_trans_date,
+                    amount: data.amount,
+                    balance: data.balance
+                });
             });
         }
         case 'select': {
@@ -178,10 +187,13 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             const record = await findRecord(norm_trans_id, str_node);
             const target_fragment = getTargetFragment(record.content[0].trans_date);
             const call_sequence = ['1', target_fragment];
-            return replicatedWrite(type, str_node, call_sequence, update, 200, {
-                trans_id: norm_trans_id,
-                target_column: data.target_column,
-                set_value: data.set_value,
+            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
+            return wrapLock(norm_trans_id, async () => {
+                return replicatedWrite(type, str_node, call_sequence, update, 200, {
+                    trans_id: norm_trans_id,
+                    target_column: data.target_column,
+                    set_value: data.set_value,
+                });
             });
         }
         case 'delete': {
@@ -194,8 +206,11 @@ async function makeTransaction(type, data = {}, origin_node = current_node) {
             const record = await findRecord(norm_trans_id, str_node);
             const target_fragment = getTargetFragment(record.content[0].trans_date);
             const call_sequence = ['1', target_fragment];
-            return replicatedWrite(type, str_node, call_sequence, remove, 200, {
-                trans_id: norm_trans_id,
+            await Promise.all(call_sequence.map((n) => ensureNodeRecovered(n)));
+            return wrapLock(norm_trans_id, async () => {
+                return replicatedWrite(type, str_node, call_sequence, remove, 200, {
+                    trans_id: norm_trans_id,
+                });
             });
         }
     }

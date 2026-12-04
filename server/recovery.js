@@ -1,14 +1,13 @@
 const { createClient } = require('@supabase/supabase-js');
 require('dotenv').config();
 const {
-    parseISODate,
-    checkUInt128gt0,
+    wrapLock,
     wrapTransaction,
     insert,
-    select,
     update,
     remove
 } = require('./crud');
+const { pools } = require('./db');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
@@ -17,6 +16,10 @@ const OPERATION_MAP = {
     update,
     delete: remove,
 };
+
+const activeRecoveries = new Map();
+const nodeStatus = { '1': true, '2': true, '3': true };
+const dirtyNodes = new Set(['1', '2', '3']);
 
 async function log({ source, target, operation, payload }) {
     console.warn('Replication missed: ', {
@@ -98,7 +101,15 @@ async function logAbort(tx_id, source_node) {
         e.status = 500;
         throw e;
     }
+    const { error: mark_err } = await supabase.from('recovery_logs')
+        .update({ is_applied: true })
+        .eq('tx_id', tx_id)
+        .eq('record_type', 'WRITE');
+    if (mark_err) {
+        console.warn(`Failed to close aborted WRITE logs for ${tx_id}:`, mark_err.message);
+    }
 }
+
 //dito yung pagmark ung naapply na yung log sa actual db (as per deferred update)
 async function markNodeApplied(tx_id, target_node){
     const { error: err } = await supabase.from('recovery_logs').update({ 
@@ -123,8 +134,8 @@ async function recoverNode(node){
     
     if (fetch_err) {
         const e = new Error(`Failed to fetch recovery logs for node ${target}: ${fetch_err.message}`)
-        e.status = 500
-        throw e
+        e.status = 500;
+        throw e;
     }
 
     if (!deferredWrites || deferredWrites.length === 0) {
@@ -138,10 +149,10 @@ async function recoverNode(node){
 
     if (commit_err) {
         const e = new Error(`Failed to verify commit records: ${commit_err.message}`);
-        e.status = 500
-        throw e
+        e.status = 500;
+        throw e;
     }
-
+    
     // prevent crash sa map kapag null by passing empty array
     const committedTxSet = new Set((commitRows || []).map((row) => row.tx_id));
     let redone = 0;
@@ -154,18 +165,83 @@ async function recoverNode(node){
         }
         const handler = OPERATION_MAP[entry.operation];
         if (!handler) continue;
-
-        await wrapTransaction(target, handler, {
-            ...entry.payload, 
-            isRecovery: true,
+        await wrapLock(entry.payload.trans_id, async () => {
+                await wrapTransaction(target, handler, {
+                    ...entry.payload,
+                    isRecovery: true,
+                });
+                await markNodeApplied(entry.tx_id, target);
         });
-
-        await markNodeApplied(entry.tx_id, target);
-        redone++
+        redone++;
     }
     return { node: target, redone, skipped_uncommitted };
-    
 }
+
+function startAutoRecovery(intervalMs) {
+    async function pollOnce() {
+        await Promise.allSettled(
+            Object.entries(pools).map(async ([node, pool]) => {
+                try {
+                    await pool.query('SELECT 1');
+                    if (!nodeStatus[node]) {
+                        /*console.log(`Node ${node} is back online.`);*/
+                        nodeStatus[node] = true;
+                        dirtyNodes.add(node);
+                    }
+                    /*const res = */await safeRecoverNode(node);
+                    /*if (res && res.redone > 0) {
+                        console.log(`Auto-recovered Node ${node}:`, res);
+                    }*/
+                } catch (_) {
+                    if (nodeStatus[node]) {
+                        console.warn(`Node ${node} went offline.`);
+                        nodeStatus[node] = false;
+                        dirtyNodes.add(node);
+                    }
+                }
+            })
+        );
+        setTimeout(pollOnce, intervalMs);
+    }
+
+    pollOnce();
+}
+
+// helper function for marking dirty nodes
+function markNodeDirty(node_id) {
+    dirtyNodes.add(String(node_id));
+}
+
+async function safeRecoverNode(node_id) {
+    const target = String(node_id);
+    if (activeRecoveries.has(target)) {
+        return activeRecoveries.get(target);
+    }
+    const promise = (async () => {
+        const res = await recoverNode(target);
+        if (res.skipped_uncommitted === 0)        
+            dirtyNodes.delete(target);
+        return res;
+    })();
+    activeRecoveries.set(target, promise);
+    try {
+        return await promise;
+    } finally {
+        activeRecoveries.delete(target);
+    }
+}
+
+async function ensureNodeRecovered(node_id) {
+    const target = String(node_id);
+    if (!dirtyNodes.has(target) && !activeRecoveries.has(target)) return;
+    try {
+        await safeRecoverNode(target);
+    } catch (_) {
+        // replicateWrite will handle this so blank
+    }
+}
+
+
 module.exports = {
     log,
     logStart,
@@ -174,4 +250,8 @@ module.exports = {
     logAbort,
     markNodeApplied,
     recoverNode,
+    safeRecoverNode,
+    startAutoRecovery,
+    markNodeDirty,
+    ensureNodeRecovered,
 };

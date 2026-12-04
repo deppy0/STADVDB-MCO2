@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 const { pools, current_node } = require('./db');
 const { makeTransaction } = require('./transaction');
+const { safeRecoverNode, startAutoRecovery } = require('./recovery');
 
 const app = express();
 app.use(cors());
@@ -248,6 +249,16 @@ app.delete('/api/records/:trans_id', async (req, res) => {
     }
 });
 
+app.post('/api/recover/:node', async (req, res) => {
+    try {
+        if (req.params.node == null || req.params.node === '' || !pools[req.params.node])
+            return res.status(400).json({ error: 'Node not found in pool' });
+        const result = await safeRecoverNode(req.params.node);
+        res.status(200).json(result || { message: 'Recovery already in progress' });
+    } catch (err) {
+        sendErr(res, err);
+    }
+});
 
 const dist = path.join(__dirname, '..', 'dist');
 if (fs.existsSync(dist)) {
@@ -258,7 +269,9 @@ if (fs.existsSync(dist)) {
         res.sendFile(path.join(dist, 'index.html'));
     })
 }
+
 const PORT = process.env.PORT || 9217;
 app.listen(PORT, () => {
     console.log(`Node #${current_node} running on PORT ${PORT}`);
+    startAutoRecovery(5000);
 });
