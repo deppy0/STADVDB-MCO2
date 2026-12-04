@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 const { pools, current_node } = require('./db');
 const { makeTransaction } = require('./transaction');
+const { safeRecoverNode, startAutoRecovery } = require('./recovery');
 
 const app = express();
 app.use(cors());
@@ -258,7 +259,18 @@ if (fs.existsSync(dist)) {
         res.sendFile(path.join(dist, 'index.html'));
     })
 }
+
+app.post('/recover/:node', async (req, res, next) => {
+    try {
+        const result = await safeRecoverNode(req.params.node);
+        res.status(200).json(result || { message: 'Recovery already in progress' });
+    } catch (err) {
+        next(err);
+    }
+});
+
 const PORT = process.env.PORT || 9217;
 app.listen(PORT, () => {
     console.log(`Node #${current_node} running on PORT ${PORT}`);
+    startAutoRecovery(5000);
 });

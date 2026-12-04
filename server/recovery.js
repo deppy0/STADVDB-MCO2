@@ -9,6 +9,7 @@ const {
     update,
     remove
 } = require('./crud');
+const { pools } = require('./db');
 
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
@@ -17,6 +18,9 @@ const OPERATION_MAP = {
     update,
     delete: remove,
 };
+
+const activeRecoveries = new Set();
+const nodeStatus = { '1': true, '2': true, '3': true };
 
 async function log({ source, target, operation, payload }) {
     console.warn('Replication missed: ', {
@@ -123,8 +127,8 @@ async function recoverNode(node){
     
     if (fetch_err) {
         const e = new Error(`Failed to fetch recovery logs for node ${target}: ${fetch_err.message}`)
-        e.status = 500
-        throw e
+        e.status = 500;
+        throw e;
     }
 
     if (!deferredWrites || deferredWrites.length === 0) {
@@ -138,8 +142,8 @@ async function recoverNode(node){
 
     if (commit_err) {
         const e = new Error(`Failed to verify commit records: ${commit_err.message}`);
-        e.status = 500
-        throw e
+        e.status = 500;
+        throw e;
     }
 
     // prevent crash sa map kapag null by passing empty array
@@ -166,6 +170,47 @@ async function recoverNode(node){
     return { node: target, redone, skipped_uncommitted };
     
 }
+
+async function safeRecoverNode(node_id) {
+    const target = String(node_id);
+    if (activeRecoveries.has(target)) return null;
+
+    activeRecoveries.add(target);
+    try {
+        return await recoverNode(target);
+    } finally {
+        activeRecoveries.delete(target);
+    }
+}
+
+function startAutoRecovery(intervalMs) {
+    for (const node of Object.keys(pools)) {
+        safeRecoverNode(node).catch((err) =>
+            console.error(`Startup recovery failed for node ${node}:`, err.message)
+        );
+    }
+
+    setInterval(async () => {
+        for (const [node, pool] of Object.entries(pools)) {
+            try {
+                await pool.query('SELECT 1');
+                if (!nodeStatus[node]) {
+                    console.log(`Node ${node} is back online. Running automatic recovery...`);
+                    nodeStatus[node] = true;
+                }
+                const res = await safeRecoverNode(node);
+                if (res && res.redone > 0) {
+                    console.log(`Auto-recovered Node ${node}:`, res);
+                }
+            } catch (_) {
+                if (nodeStatus[node]) {
+                    console.warn(`Node ${node} went offline.`);
+                    nodeStatus[node] = false;
+                }
+            }
+        }
+    }, intervalMs);
+}
 module.exports = {
     log,
     logStart,
@@ -174,4 +219,6 @@ module.exports = {
     logAbort,
     markNodeApplied,
     recoverNode,
+    safeRecoverNode,
+    startAutoRecovery,
 };
